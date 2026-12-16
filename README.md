@@ -42,6 +42,12 @@ final class UserApiTest extends TestCase
 }
 ```
 
+## Worker request-isolation tests
+
+Extend `MonkeysLegion\Testing\WorkerTestCase` and call `assertRequestIsolation($boot, $first, $second)`. The boot callback must create a fresh handler and reset external fixture state each time. The harness compares the second request on a cold handler to the same request after a different request on a reused handler. Supply request factories rather than reusing PSR-7 messages with mutable streams. Choose different identities, tenants, or locales in your scenarios.
+
+The default comparison covers status, headers, and body. Supply an optional observer for per-request nonces, timestamps, or application state not visible in the response. Keep the observer deterministic, retain security-relevant headers, and do not expose actual credentials in assertion output. This harness does not configure or start a production runtime.
+
 ## License
 
 MIT © MonKeysCloud
