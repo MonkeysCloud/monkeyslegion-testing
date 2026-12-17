@@ -10,11 +10,14 @@
         "monkeyscloud/monkeyslegion-database": "^2.2",
         "monkeyscloud/monkeyslegion-di": "^2.0",
         "monkeyscloud/monkeyslegion-http": "^2.1",
+        "monkeyscloud/monkeyslegion-http-client": "^1.0",
         "monkeyscloud/monkeyslegion-mail": "^2.0",
         "monkeyscloud/monkeyslegion-queue": "^2.0",
         "monkeyscloud/monkeyslegion-router": "^2.2",
         "php": ">=8.4",
-        "phpunit/phpunit": "^11.0"
+        "phpunit/phpunit": "^11.0",
+        "psr/clock": "^1.0",
+        "psr/simple-cache": "^3.0"
     },
     "require-dev": {
         "monkeyscloud/monkeyslegion-migration": "^2.0"
