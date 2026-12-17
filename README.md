@@ -7,7 +7,7 @@ Testing toolkit for the MonKeysLegion framework — HTTP testing DSL, database t
 - **HTTP testing DSL** — `get()`, `post()`, `put()`, `delete()` with fluent assertions
 - **TestResponse** — `assertStatus()`, `assertJson()`, `assertJsonPath()`, `assertHeader()`
 - **Database traits** — `RefreshDatabase`, `DatabaseTransactions`, `InteractsWithDatabase`
-- **Fake subsystems** — `QueueFake`, `MailFake`, `EventFake` with assertion methods, plus a deterministic PSR-20 `ClockFake`
+- **Fake subsystems** — queue, mail, events, PSR-20 clock, PSR-16 cache, and outbound HTTP
 - **Snapshot testing** — `assertMatchesSnapshot()` for view/JSON/XML output
 - **Fixture loader** — load test data from JSON/PHP fixture files
 - **Pest adapter** — Pest PHP compatibility layer
@@ -54,6 +54,46 @@ $clock->setNow(new \DateTimeImmutable('2026-12-18T09:30:00Z'));
 ```
 
 In a standalone unit test, instantiate `MonkeysLegion\Testing\Fakes\ClockFake` directly. Without a starting instant, both forms use the Unix epoch in UTC. Time stays fixed until `advance()` or `setNow()` is called. The fake only affects code using the injected clock; it does not change `time()` or PHP's global clock.
+
+### PSR-16 cache fake
+
+In a test using `MonkeysLegion\Testing\Concerns\FakesServices`, call `fakeCache()` before resolving services that inject `Psr\SimpleCache\CacheInterface`. For a standalone unit test, construct `MonkeysLegion\Testing\Fakes\CacheFake` and inject it directly.
+
+```php
+$clock = $this->fakeClock();
+$cache = $this->fakeCache($clock);
+$cache->set('products.42', ['name' => 'Widget'], ttl: 60);
+$cache->assertHas('products.42');
+
+$clock->advance(new \DateInterval('PT60S'));
+$cache->assertMissing('products.42');
+```
+
+Each instance starts empty and stores serializable values only in memory. A null TTL does not expire; zero or negative TTL removes the entry. Integer TTLs are in seconds, and `DateInterval` is also supported. Without an injected clock, expiration uses the system clock. These helpers do not replace concrete cache clients or cache calls that bypass the container.
+
+### Outbound HTTP fake
+
+Call `fakeHttp()` before resolving consumers of `MonkeysLegion\HttpClient\HttpClient` or its `TransportInterface`. This is separate from the inbound HTTP test DSL and does not intercept PSR-18 clients or other transports created outside these bindings. Pass a `ClientConfig` to preserve settings your test needs, such as the base URL; otherwise the fake client uses defaults.
+
+```php
+use MonkeysLegion\HttpClient\DTO\ClientConfig;
+use MonkeysLegion\HttpClient\DTO\RequestContext;
+use MonkeysLegion\HttpClient\Enum\HttpMethod;
+
+$http = $this->fakeHttp(new ClientConfig(baseUrl: 'https://billing.example.test'));
+$http->enqueueJson(['id' => 42], statusCode: 201);
+
+// Resolve and exercise the code that posts the invoice.
+$http->assertSent(static fn (RequestContext $request): bool =>
+    $request->method === HttpMethod::POST
+    && $request->url === 'https://billing.example.test/invoices'
+);
+$http->assertSentCount(1);
+```
+
+`assertSent()` also accepts an exact URL (including the query string), or no argument to match any request. Use `assertNothingSent()` for code that should not call out. `sent()` returns the recorded `RequestContext` objects. Responses are consumed in send order, not matched by URL. A request without a queued response is recorded and throws `LogicException`; the fake never falls back to a live transport. In standalone tests, use `new HttpFake()` from `MonkeysLegion\Testing\Fakes` as the `transport` argument to `HttpClient`.
+
+The cache and HTTP fakes are per-instance and opt-in; `fakeAll()` still swaps only queue, mail, and events.
 
 ### Queue job property assertions
 
