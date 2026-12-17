@@ -5,6 +5,7 @@ namespace MonkeysLegion\Testing\Fakes;
 
 use MonkeysLegion\Queue\Contracts\JobInterface;
 use MonkeysLegion\Queue\Contracts\QueueInterface;
+use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\AssertionFailedError;
 
 /**
@@ -221,6 +222,34 @@ final class QueueFake implements QueueInterface
     }
 
     /**
+     * Assert that a pushed job has all the given payload properties matching their predicates.
+     *
+     * @param array<string, callable(mixed): bool> $predicates
+     */
+    public static function assertPushedWith(string $jobClass, array $predicates): void
+    {
+        Assert::assertTrue(self::instance()->hasMatchingJob($jobClass, $predicates), sprintf(
+            'Failed asserting that job "%s" was pushed with matching payload properties [%s].',
+            $jobClass,
+            implode(', ', array_keys($predicates)),
+        ));
+    }
+
+    /**
+     * Assert that no pushed job has all the given payload properties matching their predicates.
+     *
+     * @param array<string, callable(mixed): bool> $predicates
+     */
+    public static function assertNotPushedWith(string $jobClass, array $predicates): void
+    {
+        Assert::assertFalse(self::instance()->hasMatchingJob($jobClass, $predicates), sprintf(
+            'Failed asserting that job "%s" was not pushed with matching payload properties [%s].',
+            $jobClass,
+            implode(', ', array_keys($predicates)),
+        ));
+    }
+
+    /**
      * Assert that a job was pushed onto a specific queue.
      */
     public static function assertPushedOn(string $queue, string $jobClass): void
@@ -301,6 +330,27 @@ final class QueueFake implements QueueInterface
             $this->bulkPushed
         ));
         return $all;
+    }
+
+    /** @param array<string, callable(mixed): bool> $predicates */
+    private function hasMatchingJob(string $jobClass, array $predicates): bool
+    {
+        foreach ($this->allPushedJobs() as $job) {
+            if (($job['job'] ?? null) !== $jobClass) {
+                continue;
+            }
+
+            $payload = $job['payload'] ?? [];
+            foreach ($predicates as $property => $predicate) {
+                if (!array_key_exists($property, $payload) || $predicate($payload[$property]) !== true) {
+                    continue 2;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     private function totalPushed(): int

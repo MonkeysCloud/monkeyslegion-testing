@@ -3,7 +3,10 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Testing\Tests\Unit\Fakes;
 
+use MonkeysLegion\Queue\Contracts\DispatchableJobInterface;
+use MonkeysLegion\Queue\Dispatcher\QueueDispatcher;
 use MonkeysLegion\Testing\Fakes\QueueFake;
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -102,6 +105,64 @@ final class QueueFakeTest extends TestCase
     }
 
     #[Test]
+    public function property_predicates_match_serialized_job_properties(): void
+    {
+        $dispatcher = new QueueDispatcher($this->queue);
+        $dispatcher->dispatch(new ReceiptJob(10, 'email'), 'receipts');
+        $dispatcher->dispatch(new ReceiptJob(42, null), 'receipts');
+
+        QueueFake::assertPushedWith(ReceiptJob::class, [
+            'orderId' => static fn (mixed $value): bool => $value === 42,
+            'channel' => static fn (mixed $value): bool => $value === null,
+        ]);
+    }
+
+    #[Test]
+    public function property_predicates_must_match_on_the_same_job(): void
+    {
+        $this->queue->push(['job' => ReceiptJob::class, 'payload' => ['orderId' => 42, 'channel' => 'sms']]);
+        $this->queue->push(['job' => ReceiptJob::class, 'payload' => ['orderId' => 10, 'channel' => 'email']]);
+
+        $predicates = [
+            'orderId' => static fn (mixed $value): bool => $value === 42,
+            'channel' => static fn (mixed $value): bool => $value === 'email',
+        ];
+        QueueFake::assertNotPushedWith(ReceiptJob::class, $predicates);
+
+        $this->expectException(AssertionFailedError::class);
+        $this->expectExceptionMessage(sprintf('job "%s" was pushed with matching payload properties [orderId, channel]', ReceiptJob::class));
+        QueueFake::assertPushedWith(ReceiptJob::class, $predicates);
+    }
+
+    #[Test]
+    public function missing_properties_other_classes_and_delayed_jobs_do_not_match(): void
+    {
+        $this->queue->push(['job' => ReceiptJob::class]);
+        $this->queue->push(['job' => 'OtherJob', 'payload' => ['channel' => null]]);
+        $this->queue->later(30, ['job' => ReceiptJob::class, 'payload' => ['channel' => null]]);
+
+        QueueFake::assertNotPushedWith(ReceiptJob::class, [
+            'channel' => static fn (mixed $value): bool => $value === null,
+        ]);
+        QueueFake::assertPushedWith(ReceiptJob::class, []);
+    }
+
+    #[Test]
+    public function negative_predicate_assertion_fails_for_a_matching_bulk_job(): void
+    {
+        $this->queue->bulk([
+            ['job' => ReceiptJob::class, 'payload' => ['orderId' => 42]],
+        ], 'receipts');
+        $predicates = ['orderId' => static fn (mixed $value): bool => $value === 42];
+
+        QueueFake::assertPushedWith(ReceiptJob::class, $predicates);
+
+        $this->expectException(AssertionFailedError::class);
+        $this->expectExceptionMessage(sprintf('job "%s" was not pushed with matching payload properties [orderId]', ReceiptJob::class));
+        QueueFake::assertNotPushedWith(ReceiptJob::class, $predicates);
+    }
+
+    #[Test]
     public function size_returns_queue_size(): void
     {
         self::assertSame(0, $this->queue->size());
@@ -129,5 +190,18 @@ final class QueueFakeTest extends TestCase
         $queues = $this->queue->getQueues();
         self::assertContains('default', $queues);
         self::assertContains('high', $queues);
+    }
+}
+
+final class ReceiptJob implements DispatchableJobInterface
+{
+    public function __construct(
+        private readonly int $orderId,
+        private readonly ?string $channel,
+    ) {}
+
+    public function handle(): void
+    {
+        throw new \LogicException('The fake queue must not execute this job.');
     }
 }

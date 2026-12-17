@@ -3,11 +3,14 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Testing\Concerns;
 
+use DateTimeImmutable;
 use MonkeysLegion\Mail\TransportInterface;
 use MonkeysLegion\Queue\Contracts\QueueInterface;
+use MonkeysLegion\Testing\Fakes\ClockFake;
 use MonkeysLegion\Testing\Fakes\EventFake;
 use MonkeysLegion\Testing\Fakes\MailFake;
 use MonkeysLegion\Testing\Fakes\QueueFake;
+use Psr\Clock\ClockInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
 /**
@@ -64,7 +67,17 @@ trait FakesServices
     }
 
     /**
-     * Fake all subsystems at once.
+     * Swap the PSR-20 clock before resolving services that depend on it.
+     */
+    protected function fakeClock(?DateTimeImmutable $now = null): ClockFake
+    {
+        $fake = $now === null ? new ClockFake() : new ClockFake($now);
+        $this->swap(ClockInterface::class, $fake);
+        return $fake;
+    }
+
+    /**
+     * Fake the queue, mail, and event subsystems at once.
      */
     protected function fakeAll(): void
     {
