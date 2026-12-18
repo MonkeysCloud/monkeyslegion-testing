@@ -7,7 +7,7 @@ Testing toolkit for the MonKeysLegion framework — HTTP testing DSL, database t
 - **HTTP testing DSL** — `get()`, `post()`, `put()`, `delete()` with fluent assertions
 - **TestResponse** — `assertStatus()`, `assertJson()`, `assertJsonPath()`, `assertHeader()`
 - **Database traits** — `RefreshDatabase`, `DatabaseTransactions`, `InteractsWithDatabase`
-- **Fake subsystems** — queue, mail, events, PSR-20 clock, PSR-16 cache, and outbound HTTP
+- **Fake subsystems** — queue, mail, events, PSR-20 clock, PSR-16 cache, outbound HTTP, notifications, storage, job dispatch, Sockets broadcasts, and Apex AI
 - **Snapshot testing** — `assertMatchesSnapshot()` for view/JSON/XML output
 - **Fixture loader** — load test data from JSON/PHP fixture files
 - **Pest adapter** — Pest PHP compatibility layer
@@ -93,7 +93,7 @@ $http->assertSentCount(1);
 
 `assertSent()` also accepts an exact URL (including the query string), or no argument to match any request. Use `assertNothingSent()` for code that should not call out. `sent()` returns the recorded `RequestContext` objects. Responses are consumed in send order, not matched by URL. A request without a queued response is recorded and throws `LogicException`; the fake never falls back to a live transport. In standalone tests, use `new HttpFake()` from `MonkeysLegion\Testing\Fakes` as the `transport` argument to `HttpClient`.
 
-The cache and HTTP fakes are per-instance and opt-in; `fakeAll()` still swaps only queue, mail, and events.
+These helpers and the fakes below are per-instance and opt-in; `fakeAll()` still swaps only queue, mail, and events.
 
 ### Queue job property assertions
 
@@ -111,6 +111,93 @@ QueueFake::assertNotPushedWith(SendReceipt::class, [
 ```
 
 Predicates receive raw values from the recorded `payload`, keyed by serialized property name. All predicates must return `true` for the **same** job of the exact class. Missing keys do not match; a present `null` is passed to the predicate. Jobs are not reconstructed or unserialized. An empty predicate map checks the class alone. Like `assertPushed()`, these assertions search immediate and bulk pushes across all queues, not delayed jobs. The existing `assertPushed($jobClass, $callback)` still accepts a callback over the entire job record.
+
+### Additional side-effect fakes
+
+Call the `FakesServices` helpers **before** resolving consumers. Each call creates a fresh fake. You can also instantiate the classes in `MonkeysLegion\Testing\Fakes` and inject them directly in standalone unit tests. The optional packages below are not installed transitively by Testing; install the corresponding package in your project if it is not already present.
+
+| Helper | Container binding(s) | Package |
+| --- | --- | --- |
+| `fakeBus()` | `QueueDispatcherInterface` | Queue (already required) |
+| `fakeNotifications()` | `ChannelInterface`, `NotificationManager` | `monkeyscloud/monkeyslegion-notifications:^1.1.3` |
+| `fakeStorage()` | `StorageInterface`, `FilesManager` | `monkeyscloud/monkeyslegion-files:^2.1.1` |
+| `fakeBroadcasts()` | `BroadcasterInterface` | `monkeyscloud/monkeyslegion-sockets:^1.2.14` |
+| `fakeApex()` | `ProviderInterface`, `AI` | `monkeyscloud/monkeyslegion-apex:^1.1.2` |
+
+#### Bus: dispatch intent
+
+```php
+$bus = $this->fakeBus();
+// Exercise code that injects QueueDispatcherInterface.
+$bus->assertDispatched(SendReceipt::class, static fn (SendReceipt $job): bool => $job->orderId === 42);
+$bus->assertNotDispatched(SendReceipt::class, static fn (SendReceipt $job): bool => $job->orderId === 99);
+$bus->assertDispatchedCount(1);
+```
+
+`BusFake` records `dispatch()` and `dispatchAt()`, including queue, relative delay or absolute timestamp. `dispatched()` returns those records in order. Matching uses `instanceof` and predicates receive the original job object, not a serialized snapshot. Nothing executes, including `ShouldSync` jobs. The fake does not replace concrete `QueueDispatcher` consumers or simulate chains, batches, workers or durable acceptance. Use `fakeQueue()` separately to assert what was pushed to the queue driver.
+
+#### Notifications: recipient and channel
+
+```php
+$notifications = $this->fakeNotifications();
+// Exercise code that injects NotificationManager.
+$notifications->assertSent(
+    static fn ($recipient, $notification, string $channel): bool =>
+        $recipient === $customer && $notification instanceof ReceiptReady && $channel === 'mail',
+);
+$notifications->assertSentCount(1);
+```
+
+`NotificationsFake` can be injected directly as a channel with an optional channel label (default `fake`). Its `manager()` substitute shares the log; `send()` and `sendNow()` record one attempt per recipient and channel returned by `via()`. Inspect records with `sent()` or use `assertNotSent()`; all three assertion methods accept a predicate over recipient, notification and channel. The fake does not render payloads, run channel factories, enqueue jobs or emit notification events. It does not change provider static registries, existing listeners or concrete channel instances.
+
+#### Storage: files and metadata without a disk
+
+```php
+$clock = $this->fakeClock();
+$storage = $this->fakeStorage($clock, disk: 'reports');
+// Exercise code that injects StorageInterface or uses FilesManager's reports disk.
+$storage->assertExists('daily/report.csv');
+$storage->assertContents('daily/report.csv', "id\n42\n");
+$storage->assertMissing('daily/report.tmp');
+```
+
+`StorageFake` implements the core storage contract in memory: contents and streams, metadata, visibility, copy/move, and sorted file and directory listings. Write timestamps use the supplied clock or a clock frozen at the Unix epoch. MIME sniffing uses `fileinfo` when available. The replacement `FilesManager` has one disk (`local` by default) and does not carry over app validators, cache or other disk settings. For multi-disk tests, construct a `FilesManager` with a separate `StorageFake` for each disk. URLs are placeholders; there are no cloud drivers, signed URLs or real filesystem permission checks.
+
+#### Sockets: outbound broadcasts
+
+```php
+$broadcasts = $this->fakeBroadcasts();
+// Exercise code that injects BroadcasterInterface.
+$broadcasts->assertBroadcasted(static fn (array $message): bool =>
+    $message['event'] === 'report.ready'
+    && $message['target'] === 'private:team.42'
+    && $message['data'] === ['reportId' => 7]
+);
+$broadcasts->assertNotBroadcasted('report.failed');
+$broadcasts->assertBroadcastCount(1);
+```
+
+`BroadcastFake` records `type`, `target`, `event` and `data` in call order (`broadcasts()`). Assertions accept an exact event name, a record predicate, or no filter. The fluent target is consumed by `emit()`, `raw()` or `broadcast()`, as with the Redis and Unix broadcasters. For raw messages the event is `raw`. The fake does not encode payloads or simulate Redis, sockets, channel authorization or client delivery.
+
+#### Apex: scripted provider calls
+
+```php
+use MonkeysLegion\Apex\DTO\Response;
+use MonkeysLegion\Apex\DTO\ToolCall;
+use MonkeysLegion\Apex\DTO\Usage;
+use MonkeysLegion\Apex\Enum\FinishReason;
+
+$apex = $this->fakeApex();
+$apex->enqueueChat(new Response('Ready', FinishReason::Stop, new Usage(0, 0)));
+// Exercise code that injects AI or ProviderInterface.
+$apex->assertRequested('chat');
+$apex->assertRequestCount(1);
+$apex->assertScriptConsumed();
+```
+
+Add `enqueueStream()` with a list of `StreamChunk` objects or `enqueueEmbeddings()` with a list of `EmbeddingVector` objects. All three operations share one FIFO. Unscripted and out-of-order attempts are recorded and throw `LogicException` without consuming the next entry. `assertRequested()` also accepts a predicate over a request record: `operation` with `messages` and `options`, or with `inputs` for embeddings. Pass `models:` with a list of `ModelInfo` objects if your code uses model metadata.
+
+For a chat response with `toolCalls: [new ToolCall('call-1', 'lookup_report', ['id' => 7])]`, use `assertToolCallReturned('lookup_report')` or a predicate to check its arguments. Stream assertions include raw tool-call payloads only after the corresponding chunks are yielded. `assertReturnedToolCallCount()` counts those returned observations. **Returning a tool call is not executing it.** The fake provider never executes tools; the real `AI` facade can still execute tools you give it. Register test doubles for side-effecting tools and assert their calls, or inspect the next provider request for the tool result. The helper does not replace independently constructed providers, agents or pipelines.
 
 ## Worker request-isolation tests
 

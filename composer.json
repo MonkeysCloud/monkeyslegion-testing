@@ -20,7 +20,17 @@
         "psr/simple-cache": "^3.0"
     },
     "require-dev": {
-        "monkeyscloud/monkeyslegion-migration": "^2.0"
+        "monkeyscloud/monkeyslegion-apex": "^1.1.2",
+        "monkeyscloud/monkeyslegion-files": "^2.1.1",
+        "monkeyscloud/monkeyslegion-migration": "^2.0",
+        "monkeyscloud/monkeyslegion-notifications": "^1.1.3",
+        "monkeyscloud/monkeyslegion-sockets": "^1.2.14"
+    },
+    "suggest": {
+        "monkeyscloud/monkeyslegion-apex": "^1.1.2 for ApexFake",
+        "monkeyscloud/monkeyslegion-files": "^2.1.1 for StorageFake",
+        "monkeyscloud/monkeyslegion-notifications": "^1.1.3 for NotificationsFake",
+        "monkeyscloud/monkeyslegion-sockets": "^1.2.14 for BroadcastFake"
     },
     "autoload": {
         "psr-4": {
