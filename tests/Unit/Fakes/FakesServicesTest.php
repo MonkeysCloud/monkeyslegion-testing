@@ -5,10 +5,21 @@ namespace MonkeysLegion\Testing\Tests\Unit\Fakes;
 
 use DateInterval;
 use DateTimeImmutable;
+use MonkeysLegion\Apex\AI;
+use MonkeysLegion\Apex\Contract\ProviderInterface;
 use MonkeysLegion\DI\Container;
+use MonkeysLegion\Files\Contracts\StorageInterface;
+use MonkeysLegion\Files\FilesManager;
 use MonkeysLegion\HttpClient\Contracts\TransportInterface;
 use MonkeysLegion\HttpClient\DTO\ClientConfig;
 use MonkeysLegion\HttpClient\HttpClient;
+use MonkeysLegion\Notifications\Channels\ChannelInterface;
+use MonkeysLegion\Notifications\Contracts\NotifiableInterface;
+use MonkeysLegion\Notifications\Contracts\NotificationInterface;
+use MonkeysLegion\Notifications\NotificationManager;
+use MonkeysLegion\Queue\Contracts\QueueDispatcherInterface;
+use MonkeysLegion\Queue\Contracts\QueueInterface;
+use MonkeysLegion\Sockets\Contracts\BroadcasterInterface;
 use MonkeysLegion\Testing\Concerns\FakesServices;
 use MonkeysLegion\Testing\Fakes\ClockFake;
 use PHPUnit\Framework\Attributes\Test;
@@ -91,6 +102,87 @@ final class FakesServicesTest extends TestCase
         $fresh->assertNothingSent();
         $fake->assertSentCount(1);
     }
+
+    #[Test]
+    public function fake_bus_is_independent_from_the_queue_driver(): void
+    {
+        $container = new Container();
+        $queue = $this->createStub(QueueInterface::class);
+        $container->set(QueueInterface::class, $queue);
+        $container->set(QueueDispatcherInterface::class, $this->createStub(QueueDispatcherInterface::class));
+        $harness = new FakeServiceHarness($container);
+
+        $fake = $harness->fakeBus();
+        self::assertSame($fake, $container->get(QueueDispatcherInterface::class));
+        self::assertSame($queue, $container->get(QueueInterface::class));
+    }
+
+    #[Test]
+    public function faking_broadcasts_replaces_the_binding_and_starts_fresh(): void
+    {
+        $container = new Container();
+        $original = $this->createMock(BroadcasterInterface::class);
+        $original->expects(self::never())->method('emit');
+        $container->set(BroadcasterInterface::class, $original);
+        $harness = new FakeServiceHarness($container);
+
+        $fake = $harness->fakeBroadcasts();
+        $container->get(BroadcasterInterface::class)->emit('ready');
+        $fake->assertBroadcasted('ready');
+        $harness->fakeBroadcasts()->assertNotBroadcasted();
+        $fake->assertBroadcastCount(1);
+    }
+
+    #[Test]
+    public function fake_notifications_swaps_the_manager_and_channel(): void
+    {
+        $container = new Container();
+        $harness = new FakeServiceHarness($container);
+        $original = new NotificationManager();
+        $container->set(NotificationManager::class, $original);
+
+        $fake = $harness->fakeNotifications('test');
+        $recipient = $this->createStub(NotifiableInterface::class);
+        $notification = $this->createStub(NotificationInterface::class);
+        $notification->method('via')->willReturn(['mail']);
+        $channel = $container->get(ChannelInterface::class);
+        $manager = $container->get(NotificationManager::class);
+        self::assertSame($fake, $channel);
+        self::assertNotSame($original, $manager);
+        $channel->send($recipient, $notification);
+        $manager->send($recipient, $notification);
+        self::assertSame(['test', 'mail'], array_column($fake->sent(), 'channel'));
+    }
+
+    #[Test]
+    public function fake_storage_shares_one_disk_between_the_contract_and_files_manager(): void
+    {
+        $container = new Container();
+        $harness = new FakeServiceHarness($container);
+        $clock = $harness->fakeClock(new DateTimeImmutable('@123'));
+
+        $fake = $harness->fakeStorage($clock, disk: 'reports');
+        $manager = $container->get(FilesManager::class);
+        self::assertSame($fake, $container->get(StorageInterface::class));
+        self::assertSame($fake, $manager->disk());
+        self::assertSame($fake, $manager->disk('reports'));
+        $manager->disk()->put('report.txt', 'complete');
+        $fake->assertContents('report.txt', 'complete');
+        self::assertSame(123, $fake->lastModified('report.txt'));
+        $harness->fakeStorage()->assertMissing('report.txt');
+    }
+
+    #[Test]
+    public function fake_apex_shares_the_provider_with_the_ai_facade(): void
+    {
+        $container = new Container();
+        $harness = new FakeServiceHarness($container);
+
+        $fake = $harness->fakeApex(name: 'local');
+        self::assertSame($fake, $container->get(ProviderInterface::class));
+        self::assertSame($fake, $container->get(AI::class)->provider());
+        self::assertSame('local', $fake->name());
+    }
 }
 
 final class FakeServiceHarness
@@ -99,6 +191,11 @@ final class FakeServiceHarness
         fakeClock as public;
         fakeCache as public;
         fakeHttp as public;
+        fakeBus as public;
+        fakeBroadcasts as public;
+        fakeNotifications as public;
+        fakeStorage as public;
+        fakeApex as public;
     }
 
     public function __construct(private readonly Container $container) {}
