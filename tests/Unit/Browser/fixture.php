@@ -1,5 +1,11 @@
 <?php
 declare(strict_types=1);
+
+if ($_SERVER['REQUEST_URI'] === '/missing') {
+    http_response_code(404);
+    return;
+}
+
 $visited = isset($_COOKIE['visited']);
 setcookie('visited', '1', ['httponly' => true]);
 ?>
