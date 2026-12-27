@@ -61,8 +61,16 @@ final class BrowserTest extends TestCase
             self::assertLessThan(50, $i, 'The fixture server did not start.');
             $browser = new Browser('http://' . $address, stepTimeoutMs: 2_000, nodeProject: $nodeProject);
             $browser->visit('/')->assertSee('Fresh')->fill('#value', 'Hello')->click('#submit')
-                ->waitForVisible('#result')->assertSee('Saved: Hello')->run();
+                ->waitForVisible('#result')->assertSee('Saved: Hello')
+                ->visit('/#result')->assertSee('Saved: Hello')->run();
             $browser->visit('/')->assertSee('Fresh')->run();
+
+            try {
+                $browser->visit('/missing')->run();
+                self::fail('A 404 response should fail the visit.');
+            } catch (AssertionFailedError $error) {
+                self::assertSame('Browser step 1 (visit) failed or timed out.', $error->getMessage());
+            }
 
             $this->expectException(AssertionFailedError::class);
             $this->expectExceptionMessage('Browser step 2 (see) failed or timed out.');

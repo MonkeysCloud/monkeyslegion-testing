@@ -30,7 +30,8 @@ async function run() {
           const url = new URL(argument, origin);
           if (url.origin !== origin) throw new Error();
           const response = await page.goto(url.href, { waitUntil: 'domcontentloaded' });
-          if (!response?.ok()) throw new Error();
+          // Same-document fragment navigation succeeds without an HTTP response.
+          if (response !== null && !response.ok()) throw new Error();
           break;
         }
         case 'click': await page.locator(argument).click(); break;
