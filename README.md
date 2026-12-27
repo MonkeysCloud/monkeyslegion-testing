@@ -6,7 +6,8 @@ Testing toolkit for the MonKeysLegion framework — HTTP testing DSL, database t
 
 - **HTTP testing DSL** — `get()`, `post()`, `put()`, `delete()` with fluent assertions
 - **TestResponse** — `assertStatus()`, `assertJson()`, `assertJsonPath()`, `assertHeader()`
-- **Database traits** — `RefreshDatabase`, `DatabaseTransactions`, `InteractsWithDatabase`
+- **Browser testing** — optional Playwright/Chromium scenarios with a PHP DSL
+- **Database traits** — `RefreshDatabase`, `DatabaseTransactions`, `InteractsWithDatabase`; see [parallel database names and isolation](docs/database-isolation.md)
 - **Fake subsystems** — queue, mail, events, PSR-20 clock, PSR-16 cache, outbound HTTP, notifications, storage, job dispatch, Sockets broadcasts, and Apex AI
 - **Snapshot testing** — `assertMatchesSnapshot()` for view/JSON/XML output
 - **Fixture loader** — load test data from JSON/PHP fixture files
@@ -41,6 +42,33 @@ final class UserApiTest extends TestCase
     }
 }
 ```
+
+### Browser tests with Playwright
+
+Install Node.js 20+ and Playwright in your test project's Node directory, commit the npm lockfile, and install Chromium on the test machine:
+
+```bash
+npm install --save-dev playwright
+npx playwright install chromium   # add --with-deps on a fresh Linux CI image
+```
+
+Start your test app separately and wait for its loopback health endpoint before running PHPUnit. Use a disposable database; a PHPUnit transaction cannot roll back writes on the browser server's separate connection. Each `run()` starts a new Chromium instance and context; cookies persist between steps of a scenario but not across runs.
+
+```php
+use MonkeysLegion\Testing\Browser\Browser;
+
+(new Browser('http://127.0.0.1:8080'))
+    ->visit('/tasks')
+    ->fill('#title', 'Send the report')
+    ->click('#save')
+    ->waitForVisible('[data-task-saved]')
+    ->assertSee('Send the report')
+    ->run();
+```
+
+`assertSee()` waits for exact visible text (with Playwright's whitespace normalization). After a Live or MonkeysJS update, wait for the specific changed text or an application-provided marker; there is no framework-wide quiescence detector. Step and scenario timeouts are configurable with `stepTimeoutMs` and `runTimeoutMs`. `nodeProject` selects the project with `node_modules/playwright` (default: PHP's current directory). CI can use `npm ci`, then run `npx playwright install --with-deps chromium`. Run the package's own Chromium integration by setting `ML_TEST_PLAYWRIGHT_PROJECT` to that directory.
+
+The runner is for trusted local or staging test apps. `visit()` starts at the configured origin, but the browser can follow redirects and load resources as it normally would. Use fixtures, not production credentials. Failure messages include the step number and action but omit selectors, values and raw browser errors.
 
 ### Deterministic clock
 
