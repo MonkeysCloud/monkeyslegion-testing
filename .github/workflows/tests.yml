@@ -1,0 +1,31 @@
+name: Testing package
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, readline
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: composer install --no-interaction --prefer-dist --no-plugins --no-scripts
+      - name: Install Chromium test dependency
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ml-playwright" --no-save playwright@1.60.0
+          "$RUNNER_TEMP/ml-playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run package suite
+        run: ML_TEST_PLAYWRIGHT_PROJECT="$RUNNER_TEMP/ml-playwright" vendor/bin/phpunit --fail-on-skipped --fail-on-warning --fail-on-deprecation

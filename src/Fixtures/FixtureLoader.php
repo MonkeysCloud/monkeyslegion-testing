@@ -37,7 +37,7 @@ final class FixtureLoader
     public static function load(string $name): array
     {
         $filepath = self::resolvePath($name, 'json');
-        $content  = file_get_contents($filepath);
+        $content  = @file_get_contents($filepath);
         if ($content === false) {
             throw new \RuntimeException("Fixture file not found: {$filepath}");
         }
@@ -55,7 +55,7 @@ final class FixtureLoader
     public static function loadSql(string $name, object $connection): void
     {
         $filepath = self::resolvePath($name, 'sql');
-        $content  = file_get_contents($filepath);
+        $content  = @file_get_contents($filepath);
         if ($content === false) {
             throw new \RuntimeException("Fixture file not found: {$filepath}");
         }
@@ -81,24 +81,24 @@ final class FixtureLoader
     public static function loadCsv(string $name): array
     {
         $filepath = self::resolvePath($name, 'csv');
-        $content  = file_get_contents($filepath);
+        $content  = @file_get_contents($filepath);
         if ($content === false) {
             throw new \RuntimeException("Fixture file not found: {$filepath}");
         }
 
-        $lines  = str_getcsv($content, "\n");
+        $lines  = str_getcsv($content, "\n", escape: '\\');
         if ($lines === []) {
             return [];
         }
 
-        $headers = str_getcsv(array_shift($lines));
+        $headers = str_getcsv(array_shift($lines), escape: '\\');
         $rows    = [];
 
         foreach ($lines as $line) {
             if (trim($line) === '') {
                 continue;
             }
-            $values = str_getcsv($line);
+            $values = str_getcsv($line, escape: '\\');
             if (count($values) !== count($headers)) {
                 continue; // Skip malformed rows
             }
@@ -114,7 +114,7 @@ final class FixtureLoader
     public static function loadRaw(string $name): string
     {
         $filepath = self::resolvePath($name, '');
-        $content  = file_get_contents($filepath);
+        $content  = @file_get_contents($filepath);
         if ($content === false) {
             throw new \RuntimeException("Fixture file not found: {$filepath}");
         }
